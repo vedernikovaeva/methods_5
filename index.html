@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <title>Лабораторна робота №5 - МНК</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Segoe UI', sans-serif; background: #f4f7f6; padding: 20px; }
+        .container { max-width: 1000px; margin: auto; background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); }
+        h1, h2 { text-align: center; color: #2c3e50; }
+        .controls { display: flex; gap: 15px; background: #eef2f7; padding: 15px; border-radius: 8px; margin-bottom: 20px; flex-wrap: wrap; justify-content: center; }
+        input { padding: 8px; border: 1px solid #ccc; border-radius: 4px; width: 70px; }
+        button { background: #3498db; color: white; border: none; padding: 10px 20px; border-radius: 4px; cursor: pointer; font-weight: bold; }
+        button:hover { background: #2980b9; }
+        .results { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+        .info-panel { background: #fff; border: 1px solid #ddd; padding: 15px; font-family: monospace; height: 400px; overflow-y: auto; }
+        canvas { background: white; border: 1px solid #eee; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Лабораторна робота №5</h1>
+    <h2>Середньоквадратичне наближення (Варіант 2 - Ерміта)</h2>
+
+    <div class="controls">
+        <label>Степінь m:</label> <input type="number" id="degM" value="3">
+        <label>n (точки):</label> <input type="number" id="valN" value="10">
+        <button onclick="calculateAll()">Виконати наближення</button>
+    </div>
+
+    <div class="results">
+        <div class="info-panel" id="log">Натисніть кнопку для розрахунку...</div>
+        <div>
+            <canvas id="chartLS"></canvas>
+        </div>
+    </div>
+</div>
+
+<script>
+const f = (x) => Math.exp(-x); 
+const a = 0, b = 2;
+let chartInstance = null;
+
+function calculateAll() {
+    const m = parseInt(document.getElementById('degM').value);
+    const n = parseInt(document.getElementById('valN').value);
+    const log = document.getElementById('log');
+    log.innerHTML = "";
+
+    const points = [];
+    for (let i = 0; i <= n; i++) {
+        let xi = a + (i * (b - a)) / n;
+        points.push({ x: xi, y: f(xi) });
+    }
+
+    const coeffs = solveDiscreteLS(points, m);
+    const poly = (x) => coeffs.reduce((sum, c, i) => sum + c * Math.pow(x, i), 0);
+
+    let sumSqErr = 0;
+    log.innerHTML += "<b>Точкові похибки (Завдання 1):</b><br>";
+    points.forEach((p, i) => {
+        let delta = Math.abs(f(p.x) - poly(p.x));
+        sumSqErr += delta * delta;
+        log.innerHTML += `Точка ${i}: x=${p.x.toFixed(2)}, δ=${delta.toExponential(3)}<br>`;
+    });
+    let sigma = Math.sqrt(sumSqErr / (n + 1));
+    log.innerHTML += `<br><b>RMS похибка σ:</b> ${sigma.toFixed(6)}<br><hr>`;
+
+    const hermiteCoeffs = solveHermite(m);
+    log.innerHTML += "<b>Коефіцієнти Ерміта отримано.</b><br>";
+
+    drawChart(points, poly, m);
+}
+
+function solveDiscreteLS(pts, m) {
+    let size = m + 1;
+    let matrix = Array.from({ length: size }, () => new Array(size).fill(0));
+    let rightSide = new Array(size).fill(0);
+
+    for (let i = 0; i < size; i++) {
+        for (let j = 0; j < size; j++) {
+            matrix[i][j] = pts.reduce((sum, p) => sum + Math.pow(p.x, i + j), 0);
+        }
+        rightSide[i] = pts.reduce((sum, p) => sum + p.y * Math.pow(p.x, i), 0);
+    }
+    return gauss(matrix, rightSide);
+}
+
+function solveHermite(m) {
+    let h = [[1], [0, 2]];
+    for (let i = 1; i < m; i++) {
+        let prev = h[i]; 
+        let prevPrev = h[i-1]; 
+        let next = new Array(i + 2).fill(0);
+        for (let j = 0; j < prev.length; j++) next[j+1] += 2 * prev[j];
+        for (let j = 0; j < prevPrev.length; j++) next[j] -= 2 * i * prevPrev[j];
+        h.push(next);
+    }
+    return h;
+}
+
+function gauss(A, b) {
+    let n = b.length;
+    for (let i = 0; i < n; i++) {
+        let max = i;
+        for (let k = i + 1; k < n; k++) if (Math.abs(A[k][i]) > Math.abs(A[max][i])) max = k;
+        [A[i], A[max]] = [A[max], A[i]];
+        [b[i], b[max]] = [b[max], b[i]];
+        for (let k = i + 1; k < n; k++) {
+            let f = A[k][i] / A[i][i];
+            b[k] -= f * b[i];
+            for (let j = i; j < n; j++) A[k][j] -= f * A[i][j];
+        }
+    }
+    let x = new Array(n);
+    for (let i = n - 1; i >= 0; i--) {
+        let s = 0;
+        for (let j = i + 1; j < n; j++) s += A[i][j] * x[j];
+        x[i] = (b[i] - s) / A[i][i];
+    }
+    return x;
+}
+
+function drawChart(pts, poly, m) {
+    if (chartInstance) chartInstance.destroy();
+    const ctx = document.getElementById('chartLS').getContext('2d');
+    
+    let labels = [], dataF = [], dataP = [];
+    for (let x = a; x <= b; x += 0.1) {
+        labels.push(x.toFixed(1));
+        dataF.push(f(x));
+        dataP.push(poly(x));
+    }
+
+    chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: labels,
+            datasets: [
+                { label: 'f(x) = e^-x', data: dataF, borderColor: 'black', pointRadius: 0, fill: false },
+                { label: `Многочлен P${m}(x)`, data: dataP, borderColor: 'red', borderDash: [5,5], fill: false },
+                { label: 'Точки (xi, yi)', data: pts.map(p => ({x: p.x.toFixed(1), y: p.y})), backgroundColor: 'blue', type: 'scatter' }
+            ]
+        }
+    });
+}
+</script>
+</body>
+</html>
